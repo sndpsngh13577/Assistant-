@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mera Assistant</title>
+<style>
+:root{--bg:#14171f;--card:#1d222d;--text:#eef1f6;--muted:#8d97aa;--accent:#ffb454;--line:#2a3040}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;padding:20px;max-width:520px;margin-inline:auto}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:14px;margin-bottom:20px}
+.mic{display:block;margin:24px auto;width:104px;height:104px;border-radius:50%;border:0;background:var(--accent);font-size:42px;cursor:pointer;box-shadow:0 0 0 8px rgba(255,180,84,.15)}
+.mic.on{animation:p 1s infinite}
+@keyframes p{50%{box-shadow:0 0 0 18px rgba(255,180,84,.08)}}
+@media(prefers-reduced-motion:reduce){.mic.on{animation:none}}
+#status{text-align:center;color:var(--muted);font-size:14px;min-height:20px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px}
+.box h3{margin:0 0 8px;font-size:15px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+button.x{background:none;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:2px 10px;cursor:pointer}
+input,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+.save{margin-top:8px;background:var(--accent);border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<h1>Mera Assistant</h1>
+<div class="sub">Mic dabake bolein: baat, reminder, timer, WhatsApp, YouTube.</div>
+
+<button class="mic" id="mic" aria-label="Bolna shuru karein">🎤</button>
+<div id="status">Mic dabake bolein</div>
+<div class="box" id="reply">Namaste! Main aapki kya madad karun?</div>
+
+<div class="box"><h3>Reminders</h3><div id="list"></div></div>
+
+<div class="box">
+  <h3>Gemini API key</h3>
+  <input id="key" type="password" placeholder="Yahan key paste karein" autocomplete="off">
+  <button class="save" id="saveKey">Key save karein</button>
+  <div class="sub" style="margin:8px 0 0">Key sirf aapke phone mein save hoti hai, code mein nahi.</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const MODEL = "gemini-2.5-flash"; // naam badle to AI Studio se check karein
+let reminders = [];
+try { reminders = JSON.parse(localStorage.getItem("rem")) || []; } catch(e){}
+$("key").value = (()=>{try{return localStorage.getItem("gkey")||""}catch(e){return ""}})();
+
+function persist(){ try{ localStorage.setItem("rem", JSON.stringify(reminders)); }catch(e){} }
+function render(){
+  const l = $("list");
+  l.textContent = "";
+  if(!reminders.length){ l.textContent = "Abhi koi reminder nahi hai."; return; }
+  reminders.forEach((t,i)=>{
+    const r = document.createElement("div"); r.className="row";
+    const s = document.createElement("span"); s.textContent = t;
+    const b = document.createElement("button"); b.className="x"; b.textContent="Hatayein";
+    b.onclick = ()=>{ reminders.splice(i,1); persist(); render(); };
+    r.append(s,b); l.append(r);
+  });
+}
+render();
+
+$("saveKey").onclick = ()=>{
+  try{ localStorage.setItem("gkey", $("key").value.trim()); $("status").textContent="Key save ho gayi"; }
+  catch(e){ $("status").textContent="Key save nahi hui"; }
+};
+
+function speak(t){
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(t); u.lang = "hi-IN"; speechSynthesis.speak(u);
+}
+
+$("mic").onclick = ()=>{
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR){ $("status").textContent = "Is browser mein mic support nahi hai. Chrome use karein."; return; }
+  const rec = new SR(); rec.lang = "hi-IN";
+  $("mic").classList.add("on"); $("status").textContent = "Sun raha hoon...";
+  rec.onresult = e => { const t = e.results[0][0].transcript; $("status").textContent = "Aapne kaha: " + t; ask(t); };
+  rec.onerror = e => { $("status").textContent = "Mic error: " + e.error; };
+  rec.onend = () => $("mic").classList.remove("on");
+  rec.start();
+};
+
+async function ask(prompt){
+  const key = $("key").value.trim();
+  if(!key){ $("status").textContent = "Pehle neeche API key save karein."; return; }
+  $("status").textContent = "Soch raha hoon...";
+  const instr = `Tum user ke personal AI assistant ho. Dostana Hinglish/Hindi mein chhota jawab do. Sirf valid JSON do, aur kuch nahi:
+{"action":"chat|reminder|whatsapp|timer|youtube","reply":"user ko bolne wala jawab","data":"reminder ka kaam / whatsapp message / timer ke seconds (sirf number) / youtube search text, warna khali"}
+User: ${prompt}`;
+  try{
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(key)}`,{
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({contents:[{parts:[{text:instr}]}], generationConfig:{responseMimeType:"application/json"}})
+    });
+    const j = await res.json();
+    if(!res.ok) throw new Error(j.error?.message || res.status);
+    const raw = j.candidates[0].content.parts[0].text.replace(/```json|```/g,"").trim();
+    let a; try{ a = JSON.parse(raw); }catch(e){ a = {action:"chat", reply: raw, data:""}; }
+    $("reply").textContent = a.reply; $("status").textContent = "Taiyaar"; speak(a.reply);
+    run(a);
+  }catch(err){ $("status").textContent = "Error: " + err.message; }
+}
+
+function run(a){
+  const d = (a.data||"").toString();
+  if(a.action==="reminder" && d){ reminders.push(d); persist(); render(); }
+  else if(a.action==="whatsapp" && d){ setTimeout(()=>window.open("https://wa.me/?text="+encodeURIComponent(d),"_blank"),1500); }
+  else if(a.action==="youtube" && d){ setTimeout(()=>window.open("https://www.youtube.com/results?search_query="+encodeURIComponent(d),"_blank"),1500); }
+  else if(a.action==="timer"){
+    const s = parseInt(d);
+    if(!isNaN(s)) setTimeout(()=>{ speak("Aapka timer pura ho gaya"); alert("Timer pura hua"); }, s*1000);
+  }
+}
+</script>
+</body>
+</html>
