@@ -44,7 +44,7 @@ input,textarea{width:100%;background:var(--bg);color:var(--text);border:1px soli
 
 <script>
 const $ = id => document.getElementById(id);
-const MODEL = "gemini-3.8-flash"; // naam badle to AI Studio se check karein
+const MODEL = "gemini-4-hydrogen"; // naam badle to AI Studio se check karein
 let reminders = [];
 try { reminders = JSON.parse(localStorage.getItem("rem")) || []; } catch(e){}
 $("key").value = (()=>{try{return localStorage.getItem("gkey")||""}catch(e){return ""}})();
