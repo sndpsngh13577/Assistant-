@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+:root{--bg:#10141c;--card:#1b212c;--text:#eef1f6;--muted:#8d97aa;--accent:#4fd1c5;--line:#2a3040}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;padding:20px;max-width:520px;margin-inline:auto}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:14px}
+.orb{display:block;margin:26px auto 10px;width:120px;height:120px;border-radius:50%;border:0;background:#2a3040;color:var(--text);font-size:15px;font-weight:700;cursor:pointer}
+.orb.on{background:var(--accent);color:#08201d;animation:p 1.4s infinite}
+@keyframes p{50%{box-shadow:0 0 0 20px rgba(79,209,197,.12)}}
+@media(prefers-reduced-motion:reduce){.orb.on{animation:none}}
+#status{text-align:center;color:var(--muted);font-size:14px;min-height:42px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px}
+.box h3{margin:0 0 8px;font-size:15px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+button.x,.save{border-radius:8px;cursor:pointer;font:inherit}
+button.x{background:none;border:1px solid var(--line);color:var(--text);padding:2px 10px}
+.save{margin-top:8px;background:var(--accent);border:0;padding:8px 14px;font-weight:600;color:#08201d}
+input{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<h1>Jarvis</h1>
+<div class="sub">ON karein, phir bas bolein: "Jarvis, 2 minute ka timer lagao".</div>
+
+<button class="orb" id="orb">Jarvis<br>OFF</button>
+<div id="status">Jarvis band hai. Chalu karne ke liye upar dabayein.</div>
+<div class="box" id="reply">Namaste! Main Jarvis hoon.</div>
+<div class="box"><h3>Reminders</h3><div id="list"></div></div>
+<div class="box">
+  <h3>Gemini API key</h3>
+  <input id="key" type="password" placeholder="Yahan key paste karein" autocomplete="off">
+  <button class="save" id="saveKey">Key save karein</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const MODEL = "gemini-4-hydrogen";
+const WAKE = /jarvis|jarwis|jaarvis|जार्विस|जारविस|जार्वस|जर्विस/i;
+const FOLLOW_MS = 25000; // jawab ke baad itni der Jarvis bina naam ke bhi sunta hai
+let on = false, speaking = false, busy = false, rec = null, activeUntil = 0, lock = null, history = [];
+let reminders = [];
+try { reminders = JSON.parse(localStorage.getItem("rem")) || []; } catch(e){}
+try { $("key").value = localStorage.getItem("gkey") || ""; } catch(e){}
+
+function persist(){ try{ localStorage.setItem("rem", JSON.stringify(reminders)); }catch(e){} }
+function render(){
+  const l = $("list"); l.textContent = "";
+  if(!reminders.length){ l.textContent = "Abhi koi reminder nahi hai."; return; }
+  reminders.forEach((t,i)=>{
+    const r = document.createElement("div"); r.className="row";
+    const s = document.createElement("span"); s.textContent = t;
+    const b = document.createElement("button"); b.className="x"; b.textContent="Hatayein";
+    b.onclick = ()=>{ reminders.splice(i,1); persist(); render(); };
+    r.append(s,b); l.append(r);
+  });
+}
+render();
+$("saveKey").onclick = ()=>{ try{ localStorage.setItem("gkey",$("key").value.trim()); $("status").textContent="Key save ho gayi"; }catch(e){} };
+
+function setStatus(t){ $("status").textContent = t; }
+
+function say(text, after){
+  speaking = true;
+  try{ rec && rec.stop(); }catch(e){}
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.lang = "hi-IN";
+  const done = ()=>{ speaking = false; activeUntil = Date.now()+FOLLOW_MS; if(after) after(); if(on){ setStatus("Sun raha hoon..."); startRec(); } };
+  u.onend = done; u.onerror = done;
+  speechSynthesis.speak(u);
+}
+
+function startRec(){
+  if(!on || speaking) return;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR){ setStatus("Is browser mein mic support nahi hai. Chrome use karein."); return; }
+  if(!rec){
+    rec = new SR(); rec.lang = "hi-IN"; rec.continuous = true; rec.interimResults = false;
+    rec.onresult = e => {
+      for(let i=e.resultIndex;i<e.results.length;i++){
+        if(e.results[i].isFinal) handle(e.results[i][0].transcript.trim());
+      }
+    };
+    rec.onerror = e => {
+      if(e.error==="not-allowed"||e.error==="service-not-allowed"){ setStatus("Mic ki permission do (Chrome settings mein Allow karein)."); stop(); }
+    };
+    rec.onend = () => { if(on && !speaking) setTimeout(()=>{ try{ rec.start(); }catch(e){} }, 250); };
+  }
+  try{ rec.start(); }catch(e){}
+}
+
+async function start(){
+  if(!$("key").value.trim()){ setStatus("Pehle neeche API key save karein."); return; }
+  on = true; $("orb").classList.add("on"); $("orb").innerHTML = "Jarvis<br>ON";
+  try{ lock = await navigator.wakeLock.request("screen"); }catch(e){}
+  speechSynthesis.cancel(); setStatus("Sun raha hoon... bolein: Jarvis ...");
+  startRec();
+}
+function stop(){
+  on = false; $("orb").classList.remove("on"); $("orb").innerHTML = "Jarvis<br>OFF";
+  try{ rec && rec.stop(); }catch(e){}
+  try{ lock && lock.release(); }catch(e){}
+  speechSynthesis.cancel(); setStatus("Jarvis band hai.");
+}
+$("orb").onclick = () => on ? stop() : start();
+
+function handle(text){
+  if(speaking || busy || !text) return;
+  const now = Date.now();
+  if(!WAKE.test(text) && now > activeUntil){ setStatus("Suna: " + text + " (Jarvis bole bina ignore)"); return; }
+  const cmd = text.replace(WAKE,"").replace(/^[\s,.\-]+/,"").trim();
+  activeUntil = now + FOLLOW_MS;
+  if(!cmd){ $("reply").textContent="जी, बोलिए"; say("जी, बोलिए"); return; }
+  setStatus("Aapne kaha: " + cmd);
+  ask(cmd);
+}
+
+const SYS = `Tum Jarvis ho, user ke personal voice assistant. Jawab bahut chhota (1-2 vakya), dostana, Hindi (Devanagari) mein do. Sirf valid JSON do:
+{"action":"chat|reminder|whatsapp|timer|youtube","reply":"bolne wala jawab","data":"reminder ka kaam / whatsapp message / timer ke seconds (sirf number) / youtube search text, warna khali"}`;
+
+async function call(body, key){
+  return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(key)}`,{
+    method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)
+  });
+}
+
+async function ask(cmd){
+  busy = true; setStatus("Soch raha hoon...");
+  const key = $("key").value.trim();
+  history.push({role:"user", parts:[{text:cmd}]});
+  history = history.slice(-8);
+  const body = {
+    systemInstruction:{parts:[{text:SYS}]},
+    contents: history,
+    generationConfig:{responseMimeType:"application/json", maxOutputTokens:300, thinkingConfig:{thinkingLevel:"low"}}
+  };
+  try{
+    let res = await call(body, key);
+    if(res.status===400){ delete body.generationConfig.thinkingConfig; res = await call(body, key); } // thinking setting na chale to bina uske
+    const j = await res.json();
+    if(!res.ok) throw new Error(j.error?.message || res.status);
+    const raw = j.candidates[0].content.parts.map(p=>p.text||"").join("").replace(/```json|```/g,"").trim();
+    let a; try{ a = JSON.parse(raw); }catch(e){ a = {action:"chat", reply: raw, data:""}; }
+    history.push({role:"model", parts:[{text:a.reply}]});
+    $("reply").textContent = a.reply;
+    busy = false;
+    say(a.reply, ()=>run(a));
+  }catch(err){
+    busy = false; setStatus("Error: " + err.message);
+    history.pop();
+    if(on) startRec();
+  }
+}
+
+function run(a){
+  const d = (a.data||"").toString();
+  if(a.action==="reminder" && d){ reminders.push(d); persist(); render(); }
+  else if(a.action==="whatsapp" && d){ window.open("https://wa.me/?text="+encodeURIComponent(d),"_blank"); }
+  else if(a.action==="youtube" && d){ window.open("https://www.youtube.com/results?search_query="+encodeURIComponent(d),"_blank"); }
+  else if(a.action==="timer"){
+    const s = parseInt(d);
+    if(!isNaN(s)) setTimeout(()=>say("आपका टाइमर पूरा हो गया"), s*1000);
+  }
+}
+</script>
+</body>
+</html>
